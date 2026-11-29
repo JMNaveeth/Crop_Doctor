@@ -131,3 +131,86 @@ def test_dynamic_custom_disease_classes():
     info_healthy = get_disease_info("Banana___healthy")
     assert info_healthy["en_name"] == "Banana (Healthy)"
     assert info_healthy["severity"] == "none"
+
+
+def test_rescaling_detection_prevents_double_scaling():
+    import model_loader
+    if model_loader._keras_model is not None:
+        assert model_loader._expects_raw_255 is True
+
+
+def test_predict_returns_xai_top3_dynamic_severity_and_entropy():
+    import base64
+    import numpy as np
+
+    # Create green leaf with visible brown/necrotic lesion patch
+    arr = np.full((224, 224, 3), [55, 145, 45], dtype=np.uint8)
+    arr[50:150, 50:150] = [140, 75, 25]
+    buf = io.BytesIO()
+    Image.fromarray(arr).save(buf, format="JPEG")
+
+    files = {"file": ("diseased_leaf.jpg", buf.getvalue(), "image/jpeg")}
+    response = client.post("/predict", files=files)
+    assert response.status_code == 200
+
+    data = response.json()
+    assert isinstance(data["infected_area_percent"], float)
+    assert data["infected_area_percent"] > 0.0
+    assert len(data["severity_stage"]) > 0
+    assert isinstance(data["top_predictions"], list)
+    assert 1 <= len(data["top_predictions"]) <= 3
+    assert "uncertainty_entropy" in data and 0.0 <= data["uncertainty_entropy"] <= 1.0
+    assert "certainty_level" in data and len(data["certainty_level"]) > 0
+    assert data["inference_time_ms"] >= 0.0
+
+    # Verify gradcam_base64 decodes cleanly into a valid image
+    assert data["gradcam_base64"] is not None
+    decoded_img = Image.open(io.BytesIO(base64.b64decode(data["gradcam_base64"])))
+    assert decoded_img.size == (224, 224)
+
+
+def test_feedback_submission_and_stats(monkeypatch, tmp_path):
+    import main as backend_main
+
+    temp_log = tmp_path / "feedback_log.jsonl"
+    monkeypatch.setattr(backend_main, "FEEDBACK_FILE", str(temp_log))
+
+    resp1 = client.post(
+        "/feedback",
+        json={"disease_key": "Mango___Anthracnose", "confidence": 88.2, "is_accurate": True},
+    )
+    assert resp1.status_code == 200
+    assert resp1.json()["total_feedback_count"] == 1
+
+    resp2 = client.post(
+        "/feedback",
+        json={
+            "disease_key": "Mango___Cutting_Weevil",
+            "confidence": 61.0,
+            "is_accurate": False,
+            "corrected_disease": "Mango___Anthracnose",
+            "notes": "Shadowed leaf margin",
+        },
+    )
+    assert resp2.status_code == 200
+    assert resp2.json()["total_feedback_count"] == 2
+
+    stats_resp = client.get("/feedback/stats")
+    assert stats_resp.status_code == 200
+    stats = stats_resp.json()
+    assert stats["total_feedback"] == 2
+    assert stats["accurate_count"] == 1
+    assert stats["flagged_count"] == 1
+    assert stats["user_reported_accuracy_pct"] == 50.0
+
+
+def test_weather_outbreak_risk_endpoint():
+    response = client.get("/weather-risk?region=Kandy")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["region"] == "Kandy"
+    assert data["overall_risk"] in ["low", "medium", "high"]
+    assert 0 <= data["risk_score"] <= 100
+    assert len(data["primary_threat"]) > 0
+    assert isinstance(data["high_risk_diseases"], list) and len(data["high_risk_diseases"]) > 0
+    assert len(data["preventive_advisory"]) > 0

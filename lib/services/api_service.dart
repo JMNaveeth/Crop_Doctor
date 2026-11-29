@@ -7,6 +7,7 @@ import 'package:http_parser/http_parser.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../data/disease_translations.dart';
 import '../models/disease_result.dart';
+import '../models/weather_risk.dart';
 import '../utils/constants.dart';
 
 class ApiException implements Exception {
@@ -214,13 +215,29 @@ class ApiService {
     // Choose sample disease deterministically based on file length
     final keys = kDiseaseData.keys.toList();
     final fileSize = await imageFile.length();
-    final selectedKey = keys[fileSize % keys.length];
+    final primaryIdx = fileSize % keys.length;
+    final selectedKey = keys[primaryIdx];
     final data = kDiseaseData[selectedKey]!;
+    final secondKey = keys[(primaryIdx + 1) % keys.length];
+    final thirdKey = keys[(primaryIdx + 2) % keys.length];
+    final secondData = kDiseaseData[secondKey]!;
+    final thirdData = kDiseaseData[thirdKey]!;
+
+    final isHealthy = selectedKey.toLowerCase().contains('healthy');
+    final severity = data['severity'] as String;
+    final double infectedArea = isHealthy
+        ? 0.0
+        : (severity == 'high' ? 42.5 : (severity == 'medium' ? 21.8 : 9.4));
+    final String severityStage = isHealthy
+        ? 'Healthy Foliage'
+        : (severity == 'high'
+            ? 'Stage 3 — Severe'
+            : (severity == 'medium' ? 'Stage 2 — Moderate' : 'Stage 1 — Early / Mild'));
 
     return DiseaseResult(
       diseaseKey: selectedKey,
-      confidence: 94.8,
-      severity: data['severity'] as String,
+      confidence: 91.4,
+      severity: severity,
       englishName: data['en_name'] as String,
       englishSymptoms: data['en_symptoms'] as String,
       englishSolution: data['en_solution'] as String,
@@ -230,6 +247,104 @@ class ApiService {
       sinhalaVoiceText: data['si_voice'] as String,
       scannedAt: DateTime.now(),
       imagePath: imageFile.path,
+      infectedAreaPercent: infectedArea,
+      severityStage: severityStage,
+      topPredictions: [
+        TopPrediction(
+          diseaseKey: selectedKey,
+          name: data['en_name'] as String,
+          confidence: 91.4,
+        ),
+        TopPrediction(
+          diseaseKey: secondKey,
+          name: secondData['en_name'] as String,
+          confidence: 6.1,
+        ),
+        TopPrediction(
+          diseaseKey: thirdKey,
+          name: thirdData['en_name'] as String,
+          confidence: 2.5,
+        ),
+      ],
+      xaiMethod: 'On-Device Offline Preview',
+      uncertaintyEntropy: 0.142,
+      confidenceMargin: 85.3,
+      certaintyLevel: 'High Certainty',
+      inferenceTimeMs: 38.0,
     );
+  }
+
+  /// Fetches Weather-Aware Crop Disease Outbreak Risk from backend or direct Open-Meteo API
+  static Future<WeatherRisk> fetchWeatherRisk({String region = 'Kandy'}) async {
+    try {
+      final baseUrl = await getBaseUrl();
+      final uri = Uri.parse('$baseUrl/weather-risk?region=${Uri.encodeComponent(region)}');
+      final response = await http.get(uri).timeout(const Duration(seconds: 6));
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        final decoded = json.decode(response.body);
+        if (decoded is Map<String, dynamic>) {
+          return WeatherRisk.fromJson(decoded);
+        }
+      }
+    } catch (_) {
+      // Fall through to direct Open-Meteo lookup
+    }
+
+    final meta = WeatherRisk.regionMeta[region] ?? WeatherRisk.regionMeta['Kandy']!;
+    try {
+      final openMeteoUri = Uri.parse(
+        'https://api.open-meteo.com/v1/forecast'
+        '?latitude=${meta.lat}&longitude=${meta.lon}'
+        '&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m',
+      );
+      final resp = await http.get(openMeteoUri).timeout(const Duration(seconds: 5));
+      if (resp.statusCode == 200) {
+        final body = json.decode(resp.body);
+        final current = body is Map ? body['current'] : null;
+        if (current is Map) {
+          return WeatherRisk.computeFromMetrics(
+            region: region,
+            tempC: (current['temperature_2m'] as num?)?.toDouble() ?? meta.temp,
+            humidityPct: (current['relative_humidity_2m'] as num?)?.toDouble() ?? meta.hum,
+            precipMm: (current['precipitation'] as num?)?.toDouble() ?? meta.rain,
+            windKmh: (current['wind_speed_10m'] as num?)?.toDouble() ?? meta.wind,
+            isLive: true,
+          );
+        }
+      }
+    } catch (_) {}
+
+    return WeatherRisk.offlineFallback(region);
+  }
+
+  /// Submits human-in-the-loop feedback to the backend retraining queue
+  static Future<bool> submitFeedback({
+    required String diseaseKey,
+    required double confidence,
+    required bool isAccurate,
+    String? correctedDisease,
+    String? notes,
+  }) async {
+    try {
+      final baseUrl = await getBaseUrl();
+      final uri = Uri.parse('$baseUrl/feedback');
+      final response = await http
+          .post(
+            uri,
+            headers: {'Content-Type': 'application/json'},
+            body: json.encode({
+              'disease_key': diseaseKey,
+              'confidence': confidence,
+              'is_accurate': isAccurate,
+              if (correctedDisease != null && correctedDisease.trim().isNotEmpty)
+                'corrected_disease': correctedDisease.trim(),
+              if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
   }
 }

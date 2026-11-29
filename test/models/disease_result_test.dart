@@ -112,5 +112,49 @@ void main() {
       expect(result.voiceTextFor('ta'), result.englishVoiceText);
       expect(result.voiceTextFor('si'), result.englishVoiceText);
     });
+
+    test('parses XAI, Top-3, dynamic severity, and omits gradCamBase64 in toJson', () {
+      final apiPayload = {
+        'success': true,
+        'disease_key': 'Mango___Anthracnose',
+        'confidence': 88.4,
+        'severity': 'medium',
+        'severity_stage': 'Stage 2 — Moderate',
+        'infected_area_percent': 23.7,
+        'top_predictions': [
+          {'disease_key': 'Mango___Anthracnose', 'name': 'Mango Anthracnose', 'confidence': 88.4},
+          {'disease_key': 'Mango___Die_Back', 'name': 'Mango Die Back', 'confidence': 7.6},
+          {'disease_key': 'Mango___Healthy', 'name': 'Mango (Healthy)', 'confidence': 4.0},
+        ],
+        'gradcam_base64': '/9j/4AAQSkZJRgABAQAAAQABAAD/',
+        'xai_method': 'Grad-CAM (MobileNetV2)',
+        'uncertainty_entropy': 0.215,
+        'confidence_margin': 80.8,
+        'certainty_level': 'High Certainty',
+        'inference_time_ms': 44.2,
+        'name': {'en': 'Mango Anthracnose (Leaf & Fruit Rot)'},
+        'symptoms': {'en': 'Dark sunken spots'},
+        'solution': {'en': 'Apply Copper Oxychloride'},
+        'prevention': {'en': ['Prune twigs']},
+        'voice_text': {'en': 'Mango anthracnose detected.', 'ta': 'தமிழ்', 'si': 'සිංහල'},
+      };
+
+      final result = DiseaseResult.fromJson(apiPayload);
+      expect(result.infectedAreaPercent, 23.7);
+      expect(result.severityStage, 'Stage 2 — Moderate');
+      expect(result.topPredictions.length, 3);
+      expect(result.topPredictions.first.diseaseKey, 'Mango___Anthracnose');
+      expect(result.gradCamBase64, '/9j/4AAQSkZJRgABAQAAAQABAAD/');
+      expect(result.xaiMethod, 'Grad-CAM (MobileNetV2)');
+      expect(result.uncertaintyEntropy, 0.215);
+      expect(result.confidenceMargin, 80.8);
+      expect(result.certaintyLevel, 'High Certainty');
+      expect(result.inferenceTimeMs, 44.2);
+
+      final cached = result.toJson();
+      expect(cached.containsKey('gradCamBase64'), false);
+      expect(cached['infectedAreaPercent'], 23.7);
+      expect((cached['topPredictions'] as List).length, 3);
+    });
   });
 }

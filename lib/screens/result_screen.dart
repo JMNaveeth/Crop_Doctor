@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../models/disease_result.dart';
 import '../providers/voice_language_provider.dart';
+import '../services/api_service.dart';
 import '../services/tts_service.dart';
 import '../utils/app_theme.dart';
 import '../utils/constants.dart';
@@ -25,6 +27,10 @@ class _ResultScreenState extends State<ResultScreen> {
   final TtsService _ttsService = TtsService();
   bool _hasAutoPlayed = false;
   Timer? _autoPlayTimer;
+  bool _showHeatmap = false;
+  bool _feedbackSubmitted = false;
+  bool _feedbackAccurate = true;
+  bool _isSubmittingFeedback = false;
 
   @override
   void initState() {
@@ -167,13 +173,23 @@ Disclaimer: ${AppConstants.disclaimerText}
                 iconColor: const Color(0xFFF57F17),
                 bulletPoints: widget.result.englishPrevention,
               ),
-              const SizedBox(height: 20),
+              const SizedBox(height: 16),
 
-              // 5. Voice Controls Card
+              // 5. Differential Diagnosis & Model Uncertainty Card
+              if (widget.result.topPredictions.isNotEmpty) ...[
+                _buildDifferentialCard(widget.result),
+                const SizedBox(height: 16),
+              ],
+
+              // 6. Voice Controls Card
               _buildVoiceControlsCard(voiceProvider),
               const SizedBox(height: 16),
 
-              // 6. Scan Again Button
+              // 7. Human-in-the-Loop Feedback Card
+              _buildFeedbackCard(widget.result),
+              const SizedBox(height: 16),
+
+              // 8. Scan Again Button
               OutlinedButton.icon(
                 onPressed: () {
                   _ttsService.stop();
@@ -229,6 +245,28 @@ Disclaimer: ${AppConstants.disclaimerText}
   Widget _buildDiagnosisCard(DiseaseResult result) {
     final imageFile = File(result.imagePath);
     final bool hasImage = result.imagePath.isNotEmpty && imageFile.existsSync();
+    final bool hasHeatmap = result.gradCamBase64 != null && result.gradCamBase64!.isNotEmpty;
+
+    Widget visualWidget;
+    if (_showHeatmap && hasHeatmap) {
+      try {
+        visualWidget = Image.memory(
+          base64Decode(result.gradCamBase64!),
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) => _buildPlaceholderImage(),
+        );
+      } catch (_) {
+        visualWidget = _buildPlaceholderImage();
+      }
+    } else if (hasImage) {
+      visualWidget = Image.file(
+        imageFile,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => _buildPlaceholderImage(),
+      );
+    } else {
+      visualWidget = _buildPlaceholderImage();
+    }
 
     return Card(
       clipBehavior: Clip.antiAlias,
@@ -244,14 +282,36 @@ Disclaimer: ${AppConstants.disclaimerText}
                 height: 220,
                 width: double.infinity,
                 color: Colors.grey.shade200,
-                child: hasImage
-                    ? Image.file(
-                        imageFile,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) => _buildPlaceholderImage(),
-                      )
-                    : _buildPlaceholderImage(),
+                child: visualWidget,
               ),
+
+              if (hasHeatmap)
+                Positioned(
+                  left: 12,
+                  top: 12,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    padding: const EdgeInsets.all(3),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _buildViewToggleChip(
+                          label: 'Original',
+                          selected: !_showHeatmap,
+                          onTap: () => setState(() => _showHeatmap = false),
+                        ),
+                        _buildViewToggleChip(
+                          label: 'AI Heatmap',
+                          selected: _showHeatmap,
+                          onTap: () => setState(() => _showHeatmap = true),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
 
               // Bottom right confidence badge overlay
               Positioned(
@@ -283,6 +343,45 @@ Disclaimer: ${AppConstants.disclaimerText}
             ],
           ),
 
+          if (hasHeatmap && _showHeatmap)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              color: const Color(0xFF1B5E20).withValues(alpha: 0.08),
+              child: Row(
+                children: [
+                  const Text(
+                    'Low Focus',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.blue),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Container(
+                      height: 6,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(4),
+                        gradient: const LinearGradient(
+                          colors: [Colors.blue, Colors.cyan, Colors.yellow, Colors.red],
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  const Text(
+                    'Disease Focus',
+                    style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.red),
+                  ),
+                  if (result.xaiMethod != null) ...[
+                    const SizedBox(width: 10),
+                    Text(
+                      result.xaiMethod!,
+                      style: TextStyle(fontSize: 10.5, color: Colors.grey.shade700),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
           Padding(
             padding: const EdgeInsets.all(16.0),
             child: Column(
@@ -304,6 +403,14 @@ Disclaimer: ${AppConstants.disclaimerText}
                   children: [
                     SeverityBadge(severity: result.severity),
                     const Spacer(),
+                    if (result.inferenceTimeMs != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: Text(
+                          '${result.inferenceTimeMs!.toStringAsFixed(0)} ms',
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                        ),
+                      ),
                     Text(
                       'Confidence: ${result.confidence.toStringAsFixed(1)}%',
                       style: TextStyle(
@@ -314,12 +421,368 @@ Disclaimer: ${AppConstants.disclaimerText}
                     ),
                   ],
                 ),
+
+                if (result.infectedAreaPercent != null) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade50,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.grey.shade200),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Infected Leaf Area: ${result.infectedAreaPercent!.toStringAsFixed(1)}%',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: AppTheme.primaryDark,
+                              ),
+                            ),
+                            if (result.severityStage != null)
+                              Text(
+                                result.severityStage!,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.grey.shade700,
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: LinearProgressIndicator(
+                            value: (result.infectedAreaPercent! / 100.0).clamp(0.0, 1.0),
+                            minHeight: 8,
+                            backgroundColor: Colors.grey.shade200,
+                            color: result.infectedAreaPercent! >= 40
+                                ? AppTheme.error
+                                : (result.infectedAreaPercent! >= 15
+                                    ? Colors.orange.shade700
+                                    : AppTheme.primary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         ],
       ),
     );
+  }
+
+  Widget _buildViewToggleChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.bold,
+            color: selected ? Colors.white : Colors.white70,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDifferentialCard(DiseaseResult result) {
+    final certainty = result.certaintyLevel ?? 'High Certainty';
+    final isHighCertainty = certainty.toLowerCase().contains('high');
+    final certaintyColor = isHighCertainty ? const Color(0xFF2E7D32) : Colors.orange.shade800;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey.shade200),
+        boxShadow: const [
+          BoxShadow(color: Colors.black12, blurRadius: 4, offset: Offset(0, 1)),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.analytics_outlined, color: AppTheme.primary, size: 20),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Top-3 Differential Diagnosis',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppTheme.primaryDark,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: certaintyColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  certainty,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: certaintyColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          ...result.topPredictions.take(3).map((pred) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          pred.name,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.black87,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${pred.confidence.toStringAsFixed(1)}%',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.primaryDark,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: (pred.confidence / 100.0).clamp(0.0, 1.0),
+                      minHeight: 6,
+                      backgroundColor: Colors.grey.shade200,
+                      color: AppTheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
+
+          if (result.uncertaintyEntropy != null)
+            Text(
+              'Model Uncertainty (Entropy): ${result.uncertaintyEntropy!.toStringAsFixed(3)}'
+              '${result.confidenceMargin != null ? ' • Margin: ${result.confidenceMargin!.toStringAsFixed(1)}%' : ''}',
+              style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFeedbackCard(DiseaseResult result) {
+    if (_feedbackSubmitted) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFE8F5E9),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppTheme.primaryLight),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.check_circle_outline, color: AppTheme.primaryDark),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                _feedbackAccurate
+                    ? 'Thank you! Verified accurate for active learning.'
+                    : 'Thank you! Issue flagged for model improvement.',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.primaryDark,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Help Improve AI Accuracy',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: AppTheme.primaryDark,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Was this diagnosis accurate?',
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _isSubmittingFeedback
+                      ? null
+                      : () => _submitUserFeedback(result: result, isAccurate: true),
+                  icon: const Icon(Icons.thumb_up_alt_outlined, size: 16),
+                  label: const Text('Yes, Accurate'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.primaryDark,
+                    side: const BorderSide(color: AppTheme.primary),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _isSubmittingFeedback ? null : () => _openReportDialog(result),
+                  icon: const Icon(Icons.flag_outlined, size: 16),
+                  label: const Text('Report Issue'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.error,
+                    side: const BorderSide(color: AppTheme.error),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submitUserFeedback({
+    required DiseaseResult result,
+    required bool isAccurate,
+    String? correctedDisease,
+    String? notes,
+  }) async {
+    setState(() => _isSubmittingFeedback = true);
+    await ApiService.submitFeedback(
+      diseaseKey: result.diseaseKey,
+      confidence: result.confidence,
+      isAccurate: isAccurate,
+      correctedDisease: correctedDisease,
+      notes: notes,
+    );
+    if (!mounted) return;
+    setState(() {
+      _isSubmittingFeedback = false;
+      _feedbackSubmitted = true;
+      _feedbackAccurate = isAccurate;
+    });
+  }
+
+  Future<void> _openReportDialog(DiseaseResult result) async {
+    final diseaseController = TextEditingController();
+    final notesController = TextEditingController();
+    await showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text('Report Incorrect Prediction', style: TextStyle(fontSize: 17)),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: diseaseController,
+                decoration: const InputDecoration(
+                  labelText: 'Expected Crop / Disease (optional)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: notesController,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Field notes (optional)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+              onPressed: () {
+                final expected = diseaseController.text;
+                final notes = notesController.text;
+                Navigator.pop(dialogCtx);
+                _submitUserFeedback(
+                  result: result,
+                  isAccurate: false,
+                  correctedDisease: expected,
+                  notes: notes,
+                );
+              },
+              child: const Text('Submit Feedback'),
+            ),
+          ],
+        );
+      },
+    );
+    diseaseController.dispose();
+    notesController.dispose();
   }
 
   Widget _buildPlaceholderImage() {

@@ -6,6 +6,7 @@ import 'package:crop_doctor/models/disease_result.dart';
 import 'package:crop_doctor/providers/scan_provider.dart';
 import 'package:crop_doctor/providers/voice_language_provider.dart';
 import 'package:crop_doctor/screens/history_screen.dart';
+import 'package:crop_doctor/screens/home_screen.dart';
 import 'package:crop_doctor/screens/result_screen.dart';
 import 'package:crop_doctor/screens/voice_language_screen.dart';
 import 'package:crop_doctor/widgets/severity_badge.dart';
@@ -133,6 +134,62 @@ void main() {
       expect(find.text('Educational Use Only'), findsNothing);
     });
 
+    testWidgets('ResultScreen renders Grad-CAM toggle, severity %, Top-3 and feedback card', (WidgetTester tester) async {
+      final voiceProvider = VoiceLanguageProvider();
+      // 1x1 transparent PNG base64 sample
+      const tinyBase64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+
+      final xaiResult = DiseaseResult(
+        diseaseKey: 'Mango___Anthracnose',
+        confidence: 87.5,
+        severity: 'medium',
+        englishName: 'Mango Anthracnose',
+        englishSymptoms: 'Dark sunken spots on foliage.',
+        englishSolution: 'Apply Copper Oxychloride.',
+        englishPrevention: const ['Prune infected twigs'],
+        englishVoiceText: 'Mango anthracnose detected.',
+        tamilVoiceText: 'தமிழ்',
+        sinhalaVoiceText: 'සිංහල',
+        scannedAt: DateTime.now(),
+        imagePath: '',
+        infectedAreaPercent: 24.3,
+        severityStage: 'Stage 2 — Moderate',
+        gradCamBase64: tinyBase64,
+        xaiMethod: 'Grad-CAM (MobileNetV2)',
+        uncertaintyEntropy: 0.214,
+        confidenceMargin: 78.2,
+        certaintyLevel: 'High Certainty',
+        inferenceTimeMs: 42.0,
+        topPredictions: const [
+          TopPrediction(diseaseKey: 'Mango___Anthracnose', name: 'Mango Anthracnose', confidence: 87.5),
+          TopPrediction(diseaseKey: 'Mango___Die_Back', name: 'Mango Die Back', confidence: 9.3),
+          TopPrediction(diseaseKey: 'Mango___Healthy', name: 'Mango (Healthy)', confidence: 3.2),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<VoiceLanguageProvider>.value(
+          value: voiceProvider,
+          child: MaterialApp(
+            home: ResultScreen(result: xaiResult),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 900));
+
+      expect(find.text('Original'), findsOneWidget);
+      expect(find.text('AI Heatmap'), findsOneWidget);
+      expect(find.text('Infected Leaf Area: 24.3%'), findsOneWidget);
+      expect(find.text('Stage 2 — Moderate'), findsOneWidget);
+      expect(find.text('Top-3 Differential Diagnosis'), findsOneWidget);
+      expect(find.text('High Certainty'), findsOneWidget);
+      expect(find.text('Help Improve AI Accuracy'), findsOneWidget);
+      expect(find.text('Yes, Accurate'), findsOneWidget);
+      expect(find.text('Report Issue'), findsOneWidget);
+    });
+
     testWidgets('HistoryScreen renders Scan History without educational wording', (WidgetTester tester) async {
       final scanProvider = ScanProvider();
 
@@ -152,6 +209,30 @@ void main() {
       expect(find.text('Learning Records'), findsNothing);
       expect(find.text('No learning records yet'), findsNothing);
       expect(find.text('For Students'), findsNothing);
+    });
+
+    testWidgets('HomeScreen renders Outbreak Risk Monitor cleanly', (WidgetTester tester) async {
+      final scanProvider = ScanProvider();
+      final voiceProvider = VoiceLanguageProvider();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<ScanProvider>.value(value: scanProvider),
+            ChangeNotifierProvider<VoiceLanguageProvider>.value(value: voiceProvider),
+          ],
+          child: const MaterialApp(
+            home: HomeScreen(),
+          ),
+        ),
+      );
+
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Outbreak Risk Monitor'), findsOneWidget);
+      expect(find.byKey(const Key('weather_risk_card')), findsOneWidget);
+      expect(find.text('Kandy'), findsOneWidget);
     });
   });
 }

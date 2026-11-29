@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lottie/lottie.dart';
 import 'package:provider/provider.dart';
+import '../models/weather_risk.dart';
 import '../providers/scan_provider.dart';
 import '../providers/voice_language_provider.dart';
 import '../services/api_service.dart';
@@ -19,6 +20,29 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  String _selectedRegion = 'Kandy';
+  WeatherRisk? _weatherRisk;
+  bool _isLoadingWeather = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadWeatherRisk(_selectedRegion);
+  }
+
+  Future<void> _loadWeatherRisk(String region) async {
+    if (!mounted) return;
+    setState(() {
+      _isLoadingWeather = true;
+    });
+    final risk = await ApiService.fetchWeatherRisk(region: region);
+    if (!mounted) return;
+    setState(() {
+      _weatherRisk = risk;
+      _isLoadingWeather = false;
+    });
+  }
+
   Future<void> _handleImageSelection(ImageSource source) async {
     final scanProvider = Provider.of<ScanProvider>(context, listen: false);
     final voiceProvider = Provider.of<VoiceLanguageProvider>(context, listen: false);
@@ -224,6 +248,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             ],
                           ),
                         ),
+                        const SizedBox(height: 20),
+
+                        // Proactive Weather-Aware Outbreak Risk Monitor
+                        _buildWeatherRiskCard(),
                         const SizedBox(height: 28),
 
                         // 3. Supported Crops
@@ -433,6 +461,231 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWeatherRiskCard() {
+    final risk = _weatherRisk ?? WeatherRisk.offlineFallback(_selectedRegion);
+    final Color riskColor;
+    final Color riskBg;
+    final String riskLabel;
+
+    switch (risk.overallRisk.toLowerCase()) {
+      case 'high':
+        riskColor = const Color(0xFFC62828);
+        riskBg = const Color(0xFFFFEBEE);
+        riskLabel = 'HIGH RISK';
+        break;
+      case 'medium':
+        riskColor = const Color(0xFFEF6C00);
+        riskBg = const Color(0xFFFFF3E0);
+        riskLabel = 'MODERATE RISK';
+        break;
+      default:
+        riskColor = const Color(0xFF2E7D32);
+        riskBg = const Color(0xFFE8F5E9);
+        riskLabel = 'LOW RISK';
+        break;
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Container(
+        key: const Key('weather_risk_card'),
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: riskColor.withValues(alpha: 0.3), width: 1.4),
+          boxShadow: const [
+            BoxShadow(color: Colors.black12, blurRadius: 6, offset: Offset(0, 2)),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: riskBg,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.thunderstorm_outlined, color: riskColor, size: 20),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Outbreak Risk Monitor',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold,
+                      color: AppTheme.primaryDark,
+                    ),
+                  ),
+                ),
+                DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _selectedRegion,
+                    isDense: true,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.primaryDark,
+                    ),
+                    items: kSriLankaRegions
+                        .map((r) => DropdownMenuItem(value: r, child: Text(r)))
+                        .toList(),
+                    onChanged: (val) {
+                      if (val != null && val != _selectedRegion) {
+                        setState(() => _selectedRegion = val);
+                        _loadWeatherRisk(val);
+                      }
+                    },
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Refresh Weather Risk',
+                  visualDensity: VisualDensity.compact,
+                  icon: _isLoadingWeather
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh, size: 18, color: AppTheme.primary),
+                  onPressed: _isLoadingWeather ? null : () => _loadWeatherRisk(_selectedRegion),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: riskBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '$riskLabel (${risk.riskScore}/100)',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.bold,
+                      color: riskColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade100,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    risk.isLiveWeather ? 'Live Weather' : 'Seasonal Baseline',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.grey.shade700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+
+            Row(
+              children: [
+                _buildWeatherMetricChip(Icons.thermostat_outlined, '${risk.temperatureC.toStringAsFixed(1)}°C'),
+                const SizedBox(width: 8),
+                _buildWeatherMetricChip(Icons.water_drop_outlined, '${risk.humidityPct.toStringAsFixed(0)}% RH'),
+                const SizedBox(width: 8),
+                _buildWeatherMetricChip(Icons.umbrella_outlined, '${risk.precipitationMm.toStringAsFixed(1)} mm'),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            Text(
+              risk.primaryThreat,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.bold,
+                color: riskColor,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              risk.preventiveAdvisory,
+              style: TextStyle(
+                fontSize: 12,
+                color: Colors.grey.shade700,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 10),
+
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: risk.highRiskDiseases
+                  .map(
+                    (d) => Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: riskBg.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: riskColor.withValues(alpha: 0.25)),
+                      ),
+                      child: Text(
+                        d,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: riskColor,
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWeatherMetricChip(IconData icon, String label) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.grey.shade50,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: Colors.grey.shade200),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 15, color: AppTheme.primaryDark),
+            const SizedBox(width: 4),
+            Flexible(
+              child: Text(
+                label,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: AppTheme.primaryDark,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
