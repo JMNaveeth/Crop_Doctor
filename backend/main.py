@@ -146,6 +146,8 @@ class FeedbackStatsResponse(BaseModel):
 
 class WeatherRiskResponse(BaseModel):
     region: str
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     temperature_c: float
     humidity_pct: float
     precipitation_mm: float
@@ -165,6 +167,8 @@ def _compute_weather_risk(
     precip_mm: float,
     wind_kmh: float,
     is_live: bool,
+    lat: Optional[float] = None,
+    lon: Optional[float] = None,
 ) -> WeatherRiskResponse:
     """Computes agronomic fungal/bacterial outbreak risk from meteorological variables."""
     score = 15
@@ -250,6 +254,8 @@ def _compute_weather_risk(
 
     return WeatherRiskResponse(
         region=region,
+        latitude=round(lat, 4) if lat is not None else None,
+        longitude=round(lon, 4) if lon is not None else None,
         temperature_c=round(temp_c, 1),
         humidity_pct=round(humidity_pct, 1),
         precipitation_mm=round(precip_mm, 1),
@@ -484,8 +490,15 @@ async def get_weather_outbreak_risk(
         "Kandy",
     )
     baseline = SRI_LANKA_REGIONS[canonical_region]
-    target_lat = lat if lat is not None else baseline["lat"]
-    target_lon = lon if lon is not None else baseline["lon"]
+
+    if lat is not None and lon is not None:
+        target_lat = lat
+        target_lon = lon
+        display_region = region.strip() or f"Current Location ({lat:.2f}, {lon:.2f})"
+    else:
+        target_lat = baseline["lat"]
+        target_lon = baseline["lon"]
+        display_region = canonical_region
 
     url = (
         f"https://api.open-meteo.com/v1/forecast"
@@ -504,22 +517,26 @@ async def get_weather_outbreak_risk(
             precip_mm = float(current.get("precipitation", baseline["rain"]))
             wind_kmh = float(current.get("wind_speed_10m", baseline["wind"]))
             return _compute_weather_risk(
-                region=canonical_region,
+                region=display_region,
                 temp_c=temp_c,
                 humidity_pct=humidity_pct,
                 precip_mm=precip_mm,
                 wind_kmh=wind_kmh,
                 is_live=True,
+                lat=target_lat,
+                lon=target_lon,
             )
     except Exception as e:
-        logger.info(f"Open-Meteo unavailable ({e}); returning regional baseline for {canonical_region}.")
+        logger.info(f"Open-Meteo unavailable ({e}); returning baseline for {display_region}.")
         return _compute_weather_risk(
-            region=canonical_region,
+            region=display_region,
             temp_c=baseline["temp"],
             humidity_pct=baseline["humidity"],
             precip_mm=baseline["rain"],
             wind_kmh=baseline["wind"],
             is_live=False,
+            lat=target_lat,
+            lon=target_lon,
         )
 
 
