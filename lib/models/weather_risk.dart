@@ -13,6 +13,8 @@ const List<String> kSriLankaRegions = [
 
 class WeatherRisk {
   final String region;
+  final double? latitude;
+  final double? longitude;
   final double temperatureC;
   final double humidityPct;
   final double precipitationMm;
@@ -23,9 +25,13 @@ class WeatherRisk {
   final List<String> highRiskDiseases;
   final String preventiveAdvisory;
   final bool isLiveWeather;
+  final bool isCurrentLocation;
+  final DateTime? updatedAt;
 
   const WeatherRisk({
     required this.region,
+    this.latitude,
+    this.longitude,
     required this.temperatureC,
     required this.humidityPct,
     required this.precipitationMm,
@@ -36,9 +42,17 @@ class WeatherRisk {
     required this.highRiskDiseases,
     required this.preventiveAdvisory,
     required this.isLiveWeather,
+    this.isCurrentLocation = false,
+    this.updatedAt,
   });
 
-  factory WeatherRisk.fromJson(Map<String, dynamic> json) {
+  factory WeatherRisk.fromJson(
+    Map<String, dynamic> json, {
+    bool isCurrentLocation = false,
+    DateTime? updatedAt,
+  }) {
+    final rawLat = json['latitude'];
+    final rawLon = json['longitude'];
     final rawTemp = json['temperature_c'];
     final rawHum = json['humidity_pct'];
     final rawPrecip = json['precipitation_mm'];
@@ -47,6 +61,8 @@ class WeatherRisk {
 
     return WeatherRisk(
       region: json['region']?.toString() ?? 'Kandy',
+      latitude: rawLat is num ? rawLat.toDouble() : null,
+      longitude: rawLon is num ? rawLon.toDouble() : null,
       temperatureC: rawTemp is num ? rawTemp.toDouble() : 25.0,
       humidityPct: rawHum is num ? rawHum.toDouble() : 78.0,
       precipitationMm: rawPrecip is num ? rawPrecip.toDouble() : 2.0,
@@ -60,6 +76,34 @@ class WeatherRisk {
       preventiveAdvisory: json['preventive_advisory']?.toString() ??
           'Monitor foliage regularly in the morning and avoid excess moisture.',
       isLiveWeather: json['is_live_weather'] == true,
+      isCurrentLocation: isCurrentLocation,
+      updatedAt: updatedAt ?? DateTime.now(),
+    );
+  }
+
+  WeatherRisk copyWith({
+    String? region,
+    double? latitude,
+    double? longitude,
+    bool? isCurrentLocation,
+    DateTime? updatedAt,
+  }) {
+    return WeatherRisk(
+      region: region ?? this.region,
+      latitude: latitude ?? this.latitude,
+      longitude: longitude ?? this.longitude,
+      temperatureC: temperatureC,
+      humidityPct: humidityPct,
+      precipitationMm: precipitationMm,
+      windSpeedKmh: windSpeedKmh,
+      overallRisk: overallRisk,
+      riskScore: riskScore,
+      primaryThreat: primaryThreat,
+      highRiskDiseases: highRiskDiseases,
+      preventiveAdvisory: preventiveAdvisory,
+      isLiveWeather: isLiveWeather,
+      isCurrentLocation: isCurrentLocation ?? this.isCurrentLocation,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -79,11 +123,14 @@ class WeatherRisk {
 
   static WeatherRisk computeFromMetrics({
     required String region,
+    double? latitude,
+    double? longitude,
     required double tempC,
     required double humidityPct,
     required double precipMm,
     required double windKmh,
     required bool isLive,
+    bool isCurrentLocation = false,
   }) {
     int score = 15;
     if (humidityPct >= 85) {
@@ -141,6 +188,8 @@ class WeatherRisk {
 
     return WeatherRisk(
       region: region,
+      latitude: latitude,
+      longitude: longitude,
       temperatureC: double.parse(tempC.toStringAsFixed(1)),
       humidityPct: double.parse(humidityPct.toStringAsFixed(1)),
       precipitationMm: double.parse(precipMm.toStringAsFixed(1)),
@@ -151,18 +200,28 @@ class WeatherRisk {
       highRiskDiseases: highRiskDiseases,
       preventiveAdvisory: advisory,
       isLiveWeather: isLive,
+      isCurrentLocation: isCurrentLocation,
+      updatedAt: DateTime.now(),
     );
   }
 
-  factory WeatherRisk.offlineFallback(String region) {
+  factory WeatherRisk.offlineFallback(
+    String region, {
+    double? latitude,
+    double? longitude,
+    bool isCurrentLocation = false,
+  }) {
     final m = regionMeta[region] ?? regionMeta['Kandy']!;
     return computeFromMetrics(
-      region: regionMeta.containsKey(region) ? region : 'Kandy',
+      region: isCurrentLocation ? region : (regionMeta.containsKey(region) ? region : 'Kandy'),
+      latitude: latitude ?? m.lat,
+      longitude: longitude ?? m.lon,
       tempC: m.temp,
       humidityPct: m.hum,
       precipMm: m.rain,
       windKmh: m.wind,
       isLive: false,
+      isCurrentLocation: isCurrentLocation,
     );
   }
 }

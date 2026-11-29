@@ -275,26 +275,46 @@ class ApiService {
   }
 
   /// Fetches Weather-Aware Crop Disease Outbreak Risk from backend or direct Open-Meteo API
-  static Future<WeatherRisk> fetchWeatherRisk({String region = 'Kandy'}) async {
+  static Future<WeatherRisk> fetchWeatherRisk({
+    String region = 'Kandy',
+    double? lat,
+    double? lon,
+    bool isCurrentLocation = false,
+  }) async {
+    final fallbackMeta = WeatherRisk.regionMeta[region] ?? WeatherRisk.regionMeta['Kandy']!;
+    final targetLat = lat ?? fallbackMeta.lat;
+    final targetLon = lon ?? fallbackMeta.lon;
+
     try {
       final baseUrl = await getBaseUrl();
-      final uri = Uri.parse('$baseUrl/weather-risk?region=${Uri.encodeComponent(region)}');
+      final queryParams = <String, String>{'region': region};
+      if (lat != null && lon != null) {
+        queryParams['lat'] = lat.toStringAsFixed(4);
+        queryParams['lon'] = lon.toStringAsFixed(4);
+      }
+      final uri = Uri.parse('$baseUrl/weather-risk').replace(queryParameters: queryParams);
       final response = await http.get(uri).timeout(const Duration(seconds: 6));
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final decoded = json.decode(response.body);
         if (decoded is Map<String, dynamic>) {
-          return WeatherRisk.fromJson(decoded);
+          return WeatherRisk.fromJson(
+            decoded,
+            isCurrentLocation: isCurrentLocation,
+            updatedAt: DateTime.now(),
+          ).copyWith(
+            latitude: targetLat,
+            longitude: targetLon,
+          );
         }
       }
     } catch (_) {
       // Fall through to direct Open-Meteo lookup
     }
 
-    final meta = WeatherRisk.regionMeta[region] ?? WeatherRisk.regionMeta['Kandy']!;
     try {
       final openMeteoUri = Uri.parse(
         'https://api.open-meteo.com/v1/forecast'
-        '?latitude=${meta.lat}&longitude=${meta.lon}'
+        '?latitude=$targetLat&longitude=$targetLon'
         '&current=temperature_2m,relative_humidity_2m,precipitation,wind_speed_10m',
       );
       final resp = await http.get(openMeteoUri).timeout(const Duration(seconds: 5));
@@ -304,17 +324,25 @@ class ApiService {
         if (current is Map) {
           return WeatherRisk.computeFromMetrics(
             region: region,
-            tempC: (current['temperature_2m'] as num?)?.toDouble() ?? meta.temp,
-            humidityPct: (current['relative_humidity_2m'] as num?)?.toDouble() ?? meta.hum,
-            precipMm: (current['precipitation'] as num?)?.toDouble() ?? meta.rain,
-            windKmh: (current['wind_speed_10m'] as num?)?.toDouble() ?? meta.wind,
+            latitude: targetLat,
+            longitude: targetLon,
+            tempC: (current['temperature_2m'] as num?)?.toDouble() ?? fallbackMeta.temp,
+            humidityPct: (current['relative_humidity_2m'] as num?)?.toDouble() ?? fallbackMeta.hum,
+            precipMm: (current['precipitation'] as num?)?.toDouble() ?? fallbackMeta.rain,
+            windKmh: (current['wind_speed_10m'] as num?)?.toDouble() ?? fallbackMeta.wind,
             isLive: true,
+            isCurrentLocation: isCurrentLocation,
           );
         }
       }
     } catch (_) {}
 
-    return WeatherRisk.offlineFallback(region);
+    return WeatherRisk.offlineFallback(
+      region,
+      latitude: targetLat,
+      longitude: targetLon,
+      isCurrentLocation: isCurrentLocation,
+    );
   }
 
   /// Submits human-in-the-loop feedback to the backend retraining queue
