@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 import 'package:lottie/lottie.dart';
 import 'package:provider/provider.dart';
 import '../models/weather_risk.dart';
 import '../providers/scan_provider.dart';
 import '../providers/voice_language_provider.dart';
 import '../services/api_service.dart';
+import '../services/location_service.dart';
 import '../utils/app_theme.dart';
 import '../utils/constants.dart';
 import 'history_screen.dart';
@@ -21,6 +23,10 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   String _selectedRegion = 'Kandy';
+  bool _useCurrentLocation = false;
+  double? _currentLat;
+  double? _currentLon;
+  String? _currentPlaceName;
   WeatherRisk? _weatherRisk;
   bool _isLoadingWeather = false;
 
@@ -35,12 +41,137 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       _isLoadingWeather = true;
     });
-    final risk = await ApiService.fetchWeatherRisk(region: region);
+    final risk = await ApiService.fetchWeatherRisk(
+      region: _useCurrentLocation ? (_currentPlaceName ?? 'My Location') : region,
+      lat: _useCurrentLocation ? _currentLat : null,
+      lon: _useCurrentLocation ? _currentLon : null,
+      isCurrentLocation: _useCurrentLocation,
+    );
     if (!mounted) return;
     setState(() {
       _weatherRisk = risk;
       _isLoadingWeather = false;
     });
+  }
+
+  Future<void> _enableCurrentLocation() async {
+    if (!mounted) return;
+    setState(() {
+      _isLoadingWeather = true;
+    });
+
+    final loc = await LocationService.getCurrentLocation();
+    if (!mounted) return;
+
+    if (loc.status == LocationFetchStatus.success &&
+        loc.latitude != null &&
+        loc.longitude != null) {
+      setState(() {
+        _useCurrentLocation = true;
+        _currentLat = loc.latitude;
+        _currentLon = loc.longitude;
+        _currentPlaceName = loc.placeName;
+      });
+      final risk = await ApiService.fetchWeatherRisk(
+        region: loc.placeName,
+        lat: loc.latitude,
+        lon: loc.longitude,
+        isCurrentLocation: true,
+      );
+      if (!mounted) return;
+      setState(() {
+        _weatherRisk = risk;
+        _isLoadingWeather = false;
+      });
+      return;
+    }
+
+    setState(() {
+      _isLoadingWeather = false;
+    });
+
+    if (loc.status == LocationFetchStatus.serviceDisabled) {
+      _showLocationEnableDialog(
+        title: 'Location Services Disabled',
+        message:
+            'Please turn on GPS / Location on your device to get live weather and disease outbreak risk for your exact location.',
+        actionLabel: 'Turn On Location',
+        onAction: () => LocationService.openLocationSettings(),
+      );
+    } else if (loc.status == LocationFetchStatus.permissionDeniedForever) {
+      _showLocationEnableDialog(
+        title: 'Location Permission Needed',
+        message:
+            'Location permission is disabled for Crop Doctor. Open App Settings to allow location access while using the app.',
+        actionLabel: 'Open App Settings',
+        onAction: () => LocationService.openPermissionSettings(),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(loc.errorMessage ?? 'Unable to detect your current location.'),
+          backgroundColor: AppTheme.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  void _disableCurrentLocation() {
+    setState(() {
+      _useCurrentLocation = false;
+    });
+    _loadWeatherRisk(_selectedRegion);
+  }
+
+  void _showLocationEnableDialog({
+    required String title,
+    required String message,
+    required String actionLabel,
+    required Future<void> Function() onAction,
+  }) {
+    showDialog(
+      context: context,
+      builder: (dialogCtx) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          icon: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.12),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.location_on_outlined, color: AppTheme.primary, size: 32),
+          ),
+          title: Text(
+            title,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+          ),
+          content: Text(
+            message,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: Colors.grey.shade700, height: 1.4),
+          ),
+          actionsAlignment: MainAxisAlignment.spaceBetween,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogCtx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+              onPressed: () async {
+                Navigator.pop(dialogCtx);
+                await onAction();
+              },
+              icon: const Icon(Icons.settings_outlined, size: 17),
+              label: Text(actionLabel),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _handleImageSelection(ImageSource source) async {
@@ -517,34 +648,26 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: Icon(Icons.thunderstorm_outlined, color: riskColor, size: 20),
                 ),
                 const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'Outbreak Risk Monitor',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.primaryDark,
-                    ),
-                  ),
-                ),
-                DropdownButtonHideUnderline(
-                  child: DropdownButton<String>(
-                    value: _selectedRegion,
-                    isDense: true,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.primaryDark,
-                    ),
-                    items: kSriLankaRegions
-                        .map((r) => DropdownMenuItem(value: r, child: Text(r)))
-                        .toList(),
-                    onChanged: (val) {
-                      if (val != null && val != _selectedRegion) {
-                        setState(() => _selectedRegion = val);
-                        _loadWeatherRisk(val);
-                      }
-                    },
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Outbreak Risk Monitor',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: AppTheme.primaryDark,
+                        ),
+                      ),
+                      if (risk.latitude != null && risk.longitude != null)
+                        Text(
+                          '${risk.region} (${risk.latitude!.toStringAsFixed(2)}°N, ${risk.longitude!.toStringAsFixed(2)}°E)',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                        ),
+                    ],
                   ),
                 ),
                 IconButton(
@@ -557,13 +680,109 @@ class _HomeScreenState extends State<HomeScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.refresh, size: 18, color: AppTheme.primary),
-                  onPressed: _isLoadingWeather ? null : () => _loadWeatherRisk(_selectedRegion),
+                  onPressed: _isLoadingWeather
+                      ? null
+                      : () => _useCurrentLocation
+                          ? _enableCurrentLocation()
+                          : _loadWeatherRisk(_selectedRegion),
                 ),
               ],
             ),
             const SizedBox(height: 10),
 
-            Row(
+            // Location Source Controls: GPS Current Location vs Manual District
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                InkWell(
+                  key: const Key('use_current_location_btn'),
+                  borderRadius: BorderRadius.circular(20),
+                  onTap: _isLoadingWeather
+                      ? null
+                      : () {
+                          if (_useCurrentLocation) {
+                            _disableCurrentLocation();
+                          } else {
+                            _enableCurrentLocation();
+                          }
+                        },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: _useCurrentLocation
+                          ? AppTheme.primary
+                          : AppTheme.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: AppTheme.primary.withValues(alpha: _useCurrentLocation ? 1.0 : 0.35),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _useCurrentLocation ? Icons.gps_fixed : Icons.my_location,
+                          size: 14,
+                          color: _useCurrentLocation ? Colors.white : AppTheme.primaryDark,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          _useCurrentLocation
+                              ? 'GPS: ${_currentPlaceName ?? risk.region}'
+                              : 'Use My Location',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: _useCurrentLocation ? Colors.white : AppTheme.primaryDark,
+                          ),
+                        ),
+                        if (_useCurrentLocation) ...[
+                          const SizedBox(width: 4),
+                          const Icon(Icons.close, size: 13, color: Colors.white70),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+                if (!_useCurrentLocation)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.grey.shade50,
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: Colors.grey.shade300),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        value: _selectedRegion,
+                        isDense: true,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.primaryDark,
+                        ),
+                        items: kSriLankaRegions
+                            .map((r) => DropdownMenuItem(value: r, child: Text(r)))
+                            .toList(),
+                        onChanged: (val) {
+                          if (val != null && val != _selectedRegion) {
+                            setState(() => _selectedRegion = val);
+                            _loadWeatherRisk(val);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 10),
+
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -580,7 +799,6 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
@@ -588,7 +806,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Text(
-                    risk.isLiveWeather ? 'Live Weather' : 'Seasonal Baseline',
+                    risk.isLiveWeather
+                        ? 'Live Weather${risk.updatedAt != null ? ' • ${DateFormat('h:mm a').format(risk.updatedAt!)}' : ''}'
+                        : 'Seasonal Baseline',
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,

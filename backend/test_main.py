@@ -214,3 +214,13 @@ def test_weather_outbreak_risk_endpoint():
     assert len(data["primary_threat"]) > 0
     assert isinstance(data["high_risk_diseases"], list) and len(data["high_risk_diseases"]) > 0
     assert len(data["preventive_advisory"]) > 0
+
+
+def test_weather_outbreak_risk_custom_gps_coordinates():
+    response = client.get("/weather-risk?lat=6.0535&lon=80.2210&region=Galle")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["region"] == "Galle"
+    assert abs(data["latitude"] - 6.0535) < 0.01
+    assert abs(data["longitude"] - 80.2210) < 0.01
+    assert data["overall_risk"] in ["low", "medium", "high"]

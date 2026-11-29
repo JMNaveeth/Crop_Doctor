@@ -232,6 +232,8 @@ void main() {
 
       expect(find.text('Outbreak Risk Monitor'), findsOneWidget);
       expect(find.byKey(const Key('weather_risk_card')), findsOneWidget);
+      expect(find.byKey(const Key('use_current_location_btn')), findsOneWidget);
+      expect(find.text('Use My Location'), findsOneWidget);
       expect(find.text('Kandy'), findsOneWidget);
     });
   });

@@ -8,6 +8,8 @@ Provides crop disease detection using MobileNetV2 with:
 - Weather-aware preventive disease outbreak risk advisory (Open-Meteo)
 """
 
+import lib.transport
+import lib.session
 from datetime import datetime, timezone
 import io
 import json
